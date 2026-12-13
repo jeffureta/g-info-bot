@@ -9,8 +9,11 @@ from gctl import AuthMissingError
 from gctl.config import (
     check_key_permissions,
     load_api_key,
+    load_gemini_api_key,
+    resolve_gemini_key_status,
     resolve_key_status,
     save_api_key,
+    save_gemini_api_key,
 )
 
 
@@ -65,6 +68,31 @@ class TestConfig(unittest.TestCase):
                 status = resolve_key_status(key_path=gctl_key, fallback_key_path=meta_key)
                 self.assertFalse(status["configured"])
                 self.assertEqual(status["source"], "missing")
+
+    def test_gemini_key_save_load_precedence_and_status(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            gem_key = Path(tmp) / "gctl" / "gemini.key"
+            with mock.patch.dict(os.environ, {}, clear=True):
+                with self.assertRaises(AuthMissingError):
+                    load_gemini_api_key(key_path=gem_key)
+                status = resolve_gemini_key_status(key_path=gem_key)
+                self.assertFalse(status["configured"])
+                self.assertEqual(status["source"], "missing")
+
+                saved = save_gemini_api_key("  gemini-file-key  ", key_path=gem_key)
+                self.assertEqual(saved, gem_key)
+                self.assertEqual(stat.S_IMODE(gem_key.stat().st_mode), 0o600)
+                self.assertEqual(load_gemini_api_key(key_path=gem_key), "gemini-file-key")
+                status = resolve_gemini_key_status(key_path=gem_key)
+                self.assertTrue(status["configured"])
+                self.assertEqual(status["source"], "gctl")
+                self.assertTrue(status["permissions_0600"])
+
+            with mock.patch.dict(os.environ, {"GEMINI_API_KEY": "gemini-env-key"}, clear=True):
+                self.assertEqual(load_gemini_api_key(key_path=gem_key), "gemini-env-key")
+                status = resolve_gemini_key_status(key_path=gem_key)
+                self.assertTrue(status["configured"])
+                self.assertEqual(status["source"], "env")
 
 
 if __name__ == "__main__":

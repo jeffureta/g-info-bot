@@ -45,6 +45,17 @@ class TestZeroCostGuard(unittest.TestCase):
             ],
         )
 
+    def test_validate_gemini_model_id_accepts_allowlisted_and_normalizes(self) -> None:
+        self.assertEqual(ZeroCostGuard.validate_gemini_model_id("gemini-2.5-flash"), "gemini-2.5-flash")
+        self.assertEqual(ZeroCostGuard.validate_gemini_model_id("gemini-2.5-flash-lite"), "gemini-2.5-flash-lite")
+        self.assertEqual(ZeroCostGuard.validate_gemini_model_id("gemma-3-27b-it"), "gemma-3-27b-it")
+        self.assertEqual(ZeroCostGuard.validate_gemini_model_id("  models/gemini-2.5-flash  "), "gemini-2.5-flash")
+
+    def test_validate_gemini_model_id_blocks_non_allowlisted(self) -> None:
+        for bad in ("gemini-2.5-pro", "google/gemma-4-31b-it:free", "gpt-4o", ""):
+            with self.assertRaises(CostPolicyBlockedError):
+                ZeroCostGuard.validate_gemini_model_id(bad)
+
 
 if __name__ == "__main__":
     unittest.main()

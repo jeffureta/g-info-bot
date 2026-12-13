@@ -10,6 +10,7 @@ from gctl import CostPolicyBlockedError
 _PARAM_RE = re.compile(r"(\d+(?:\.\d+)?)b\b", re.IGNORECASE)
 _PRICING_FIELDS = ("prompt", "completion", "request", "image")
 _ALLOWED_PREFIXES = ("google/",)
+GEMINI_FREE_MODELS = ("gemini-2.5-flash", "gemini-2.5-flash-lite", "gemma-3-27b-it")
 
 
 class ZeroCostGuard:
@@ -23,6 +24,19 @@ class ZeroCostGuard:
             raise CostPolicyBlockedError(
                 f"Blocked model '{cleaned}': only 'google/*:free' models are permitted.",
                 details={"model": cleaned},
+            )
+        return cleaned
+
+    @staticmethod
+    def validate_gemini_model_id(model_id: str) -> str:
+        """Validate that model_id is in the strict $0 Google AI Studio allowlist."""
+        cleaned = (model_id or "").strip()
+        if cleaned.startswith("models/"):
+            cleaned = cleaned[len("models/") :]
+        if cleaned not in GEMINI_FREE_MODELS:
+            raise CostPolicyBlockedError(
+                f"Blocked Gemini model '{cleaned}': only {GEMINI_FREE_MODELS} are permitted.",
+                details={"model": cleaned, "provider": "gemini"},
             )
         return cleaned
 
