@@ -5,7 +5,7 @@ from pathlib import Path
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 _USER_PATH_RE = re.compile(r"/Users/[A-Za-z0-9._-]+/")
-_SECRET_RE = re.compile(r"sk-or-v1-[A-Za-z0-9]+")
+_SECRET_RE = re.compile(r"(?:sk-or-v1-[A-Za-z0-9]+|AIza[0-9A-Za-z_-]{35})")
 
 
 class TestPublicHygiene(unittest.TestCase):

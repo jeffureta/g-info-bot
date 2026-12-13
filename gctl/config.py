@@ -10,6 +10,7 @@ from typing import Any
 from gctl import AuthMissingError
 
 DEFAULT_KEY_PATH = Path.home() / ".config" / "gctl" / "openrouter.key"
+DEFAULT_GEMINI_KEY_PATH = Path.home() / ".config" / "gctl" / "gemini.key"
 FALLBACK_KEY_PATH = Path.home() / ".config" / "metactl" / "openrouter.key"
 DEFAULT_DATA_DIR = Path.cwd() / "data"
 
@@ -103,6 +104,50 @@ def resolve_key_status(
             "source": "metactl_fallback",
             "key_path": str(fallback),
             "permissions_0600": check_key_permissions(fallback),
+        }
+    return {
+        "configured": False,
+        "source": "missing",
+        "key_path": str(primary),
+        "permissions_0600": False,
+    }
+
+
+def save_gemini_api_key(api_key: str, key_path: Path | None = None) -> Path:
+    """Atomically write Google AI Studio (Gemini) API key with 0600 permissions."""
+    return save_api_key(api_key, key_path=key_path or DEFAULT_GEMINI_KEY_PATH)
+
+
+def load_gemini_api_key(key_path: Path | None = None) -> str:
+    """Load Gemini API key from GEMINI_API_KEY env var or gctl gemini.key."""
+    env_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    if env_key:
+        return env_key
+    primary = key_path or DEFAULT_GEMINI_KEY_PATH
+    primary_val = _read_key_file(primary)
+    if primary_val:
+        return primary_val
+    raise AuthMissingError(
+        "Gemini API key not found. Set GEMINI_API_KEY or run 'gctl auth set --provider gemini'."
+    )
+
+
+def resolve_gemini_key_status(key_path: Path | None = None) -> dict[str, Any]:
+    """Return structured status of Gemini API key availability and source."""
+    primary = key_path or DEFAULT_GEMINI_KEY_PATH
+    if os.environ.get("GEMINI_API_KEY", "").strip():
+        return {
+            "configured": True,
+            "source": "env",
+            "key_path": str(primary),
+            "permissions_0600": check_key_permissions(primary),
+        }
+    if _read_key_file(primary):
+        return {
+            "configured": True,
+            "source": "gctl",
+            "key_path": str(primary),
+            "permissions_0600": check_key_permissions(primary),
         }
     return {
         "configured": False,

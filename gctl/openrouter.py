@@ -22,6 +22,7 @@ OPENROUTER_MODELS_URL = "https://openrouter.ai/api/v1/models"
 OPENROUTER_CHAT_URL = "https://openrouter.ai/api/v1/chat/completions"
 DEFAULT_MOCK_MODEL = "google/gemma-4-31b-it:free"
 CACHE_TTL_SECONDS = 900  # 15 minutes
+MAX_RETRY_AFTER_SECONDS = 4.0
 
 
 class OpenRouterClient:
@@ -111,6 +112,7 @@ class OpenRouterClient:
                 "",
             )
             return {
+                "provider": "openrouter",
                 "model": candidates[0],
                 "content": f"[MOCK {candidates[0]}] Crisp answer for: {last_user}",
                 "mock": True,
@@ -123,19 +125,34 @@ class OpenRouterClient:
 
         saw_rate_limit = False
         last_error = "No Google :free models succeeded."
+        last_429_info: dict[str, Any] = {}
 
         for candidate in candidates:
             ZeroCostGuard.validate_model_id(candidate)
             for attempt in range(max_retries + 1):
                 try:
                     content = self._post_completion(candidate, messages)
-                    return {"model": candidate, "content": content, "mock": False}
+                    return {"provider": "openrouter", "model": candidate, "content": content, "mock": False}
                 except urllib.error.HTTPError as exc:
                     if exc.code == 429:
+                        info = self._classify_429(exc)
+                        if info["quota_type"] == "daily":
+                            raise RateLimitedError(
+                                f"OpenRouter daily free-model quota exhausted on {candidate}: {info['provider_message']}",
+                                details={
+                                    "provider": "openrouter",
+                                    "model": candidate,
+                                    "quota_type": "daily",
+                                    "provider_message": info["provider_message"],
+                                    "reset_at": info["reset_at"],
+                                },
+                            ) from exc
                         saw_rate_limit = True
+                        last_429_info = info
                         last_error = f"HTTP 429 on {candidate}"
                         if attempt < max_retries:
-                            self.sleep_fn(float(2**attempt))
+                            delay = info["retry_after"] if info["retry_after"] is not None else float(2**attempt)
+                            self.sleep_fn(delay)
                             continue
                         break
                     if exc.code in (404, 503):
@@ -160,11 +177,65 @@ class OpenRouterClient:
 
         if saw_rate_limit:
             raise RateLimitedError(
-                f"All Google :free models rate-limited ({last_error})."
+                f"All Google :free models rate-limited ({last_error}).",
+                details={
+                    "provider": "openrouter",
+                    "quota_type": last_429_info.get("quota_type", "per_minute"),
+                    "provider_message": last_429_info.get("provider_message", last_error),
+                    "reset_at": last_429_info.get("reset_at"),
+                },
             )
         raise ModelUnavailableError(
             f"All Google :free models unavailable ({last_error})."
         )
+
+    @classmethod
+    def _classify_429(cls, exc: urllib.error.HTTPError) -> dict[str, Any]:
+        """Classify an OpenRouter 429 as daily quota exhaustion vs transient per-minute."""
+        provider_message = cls._extract_http_error_message(exc)
+        headers_raw = getattr(exc, "headers", None)
+        headers: dict[str, str] = {}
+        if headers_raw is not None:
+            for k, v in headers_raw.items():
+                headers[str(k).lower()] = str(v).strip()
+
+        retry_after: float | None = None
+        ra_raw = headers.get("retry-after")
+        if ra_raw:
+            try:
+                parsed_ra = float(ra_raw)
+                if parsed_ra > 0:
+                    retry_after = min(parsed_ra, MAX_RETRY_AFTER_SECONDS)
+            except ValueError:
+                pass
+
+        remaining = headers.get("x-ratelimit-remaining")
+        reset_at = headers.get("x-ratelimit-reset")
+        lowered = provider_message.lower()
+        daily_signals = (
+            "free-models-per-day",
+            "limit for free models",
+            "per day",
+            "daily limit",
+            "daily quota",
+        )
+        is_daily = any(sig in lowered for sig in daily_signals)
+        if not is_daily and remaining == "0" and reset_at:
+            try:
+                reset_num = float(reset_at)
+                if reset_num > 1e12:
+                    reset_num /= 1000.0
+                if reset_num - time.time() > 60.0:
+                    is_daily = True
+            except ValueError:
+                pass
+
+        return {
+            "quota_type": "daily" if is_daily else "per_minute",
+            "provider_message": provider_message,
+            "retry_after": retry_after,
+            "reset_at": reset_at,
+        }
 
     @staticmethod
     def _extract_http_error_message(exc: urllib.error.HTTPError) -> str:

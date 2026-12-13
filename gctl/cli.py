@@ -9,16 +9,27 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from gctl import GError, __version__
+from gctl import (
+    AuthMissingError,
+    GError,
+    ModelUnavailableError,
+    RateLimitedError,
+    __version__,
+)
 from gctl.config import (
+    DEFAULT_GEMINI_KEY_PATH,
     DEFAULT_KEY_PATH,
     FALLBACK_KEY_PATH,
     get_catalog_cache_path,
     get_db_path,
     load_api_key,
+    load_gemini_api_key,
+    resolve_gemini_key_status,
     resolve_key_status,
     save_api_key,
+    save_gemini_api_key,
 )
+from gctl.gemini import GeminiClient
 from gctl.openrouter import OpenRouterClient
 from gctl.store import SessionStore
 from gctl.web_lookup import FreeWebLookup
@@ -64,9 +75,15 @@ def _build_parser() -> tuple[argparse.ArgumentParser, argparse.ArgumentParser]:
 
     sub.add_parser("doctor", help="Check environment, key permissions, and SQLite health")
 
-    auth_p = sub.add_parser("auth", help="Manage OpenRouter API key")
+    auth_p = sub.add_parser("auth", help="Manage OpenRouter or Gemini API keys")
     auth_sub = auth_p.add_subparsers(dest="auth_cmd", required=True)
-    auth_sub.add_parser("set", help="Store OpenRouter API key with 0600 permissions")
+    auth_set_p = auth_sub.add_parser("set", help="Store API key with 0600 permissions")
+    auth_set_p.add_argument(
+        "--provider",
+        choices=("openrouter", "gemini"),
+        default="openrouter",
+        help="Target provider key to store",
+    )
     auth_sub.add_parser("status", help="Check API key availability")
 
     models_p = sub.add_parser("models", help="List ranked google/*:free models")
@@ -81,7 +98,13 @@ def _build_parser() -> tuple[argparse.ArgumentParser, argparse.ArgumentParser]:
     ask_p.add_argument("question", help="Question to ask")
     ask_p.add_argument("--web", action="store_true", help="Include $0 free web lookup grounding")
     ask_p.add_argument("--session", default="default", help="Session ID in SQLite WAL store")
-    ask_p.add_argument("--model", default=None, help="Specific google/*:free model ID")
+    ask_p.add_argument(
+        "--provider",
+        choices=("auto", "openrouter", "gemini"),
+        default="auto",
+        help="Inference provider (auto: OpenRouter google/*:free -> Google AI Studio free tier)",
+    )
+    ask_p.add_argument("--model", default=None, help="Specific $0 Google model ID")
     ask_p.add_argument("--mock", action="store_true", help="Offline deterministic mock mode")
 
     hist_p = sub.add_parser("history", help="View sessions or messages")
@@ -100,25 +123,39 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "auth":
             if args.auth_cmd == "set":
-                key = getpass.getpass("OpenRouter API key: ")
-                path = save_api_key(key)
-                _emit({"ok": True, "key_path": str(path), "permissions": "0600"}, as_json)
+                if args.provider == "gemini":
+                    key = getpass.getpass("Google AI Studio (Gemini) API key: ")
+                    path = save_gemini_api_key(key, key_path=DEFAULT_GEMINI_KEY_PATH)
+                else:
+                    key = getpass.getpass("OpenRouter API key: ")
+                    path = save_api_key(key)
+                _emit(
+                    {"ok": True, "provider": args.provider, "key_path": str(path), "permissions": "0600"},
+                    as_json,
+                )
                 return 0
             status = resolve_key_status(DEFAULT_KEY_PATH, FALLBACK_KEY_PATH)
+            gemini_status = resolve_gemini_key_status(DEFAULT_GEMINI_KEY_PATH)
+            any_ok = bool(status["configured"] or gemini_status["configured"])
             _emit(
                 {
-                    "ok": status["configured"],
+                    "ok": any_ok,
                     "key_source": status["source"],
                     "key_path": status["key_path"],
                     "permissions_0600": status["permissions_0600"],
+                    "gemini_key_source": gemini_status["source"],
+                    "gemini_key_path": gemini_status["key_path"],
+                    "gemini_permissions_0600": gemini_status["permissions_0600"],
+                    "providers": {"openrouter": status, "gemini": gemini_status},
                 },
                 as_json,
             )
-            return 0 if status["configured"] else 3
+            return 0 if any_ok else 3
 
         if args.command == "doctor":
             store = SessionStore(get_db_path(data_dir))
             status = resolve_key_status(DEFAULT_KEY_PATH, FALLBACK_KEY_PATH)
+            gemini_status = resolve_gemini_key_status(DEFAULT_GEMINI_KEY_PATH)
             _emit(
                 {
                     "ok": True,
@@ -127,6 +164,9 @@ def main(argv: list[str] | None = None) -> int:
                     "api_key_configured": status["configured"],
                     "key_source": status["source"],
                     "key_permissions_0600": status["permissions_0600"],
+                    "gemini_api_key_configured": gemini_status["configured"],
+                    "gemini_key_source": gemini_status["source"],
+                    "gemini_key_permissions_0600": gemini_status["permissions_0600"],
                     "db_path": str(store.db_path),
                 },
                 as_json,
@@ -145,8 +185,6 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         if args.command == "ask":
-            api_key = None if args.mock else load_api_key(DEFAULT_KEY_PATH, FALLBACK_KEY_PATH)
-            client = OpenRouterClient(api_key=api_key, cache_path=get_catalog_cache_path(data_dir))
             store = SessionStore(get_db_path(data_dir))
             store.ensure_session(args.session)
 
@@ -168,7 +206,60 @@ def main(argv: list[str] | None = None) -> int:
                 user_content = f"{args.question}\n\nWeb Grounding:\n{grounding}"
             messages.append({"role": "user", "content": user_content})
 
-            res = client.chat(messages, model=args.model, mock=args.mock)
+            fallback_used = False
+            if args.provider == "gemini":
+                gemini_key = None if args.mock else load_gemini_api_key(DEFAULT_GEMINI_KEY_PATH)
+                res = GeminiClient(api_key=gemini_key).chat(messages, model=args.model, mock=args.mock)
+            elif args.provider == "openrouter":
+                api_key = None if args.mock else load_api_key(DEFAULT_KEY_PATH, FALLBACK_KEY_PATH)
+                res = OpenRouterClient(api_key=api_key, cache_path=get_catalog_cache_path(data_dir)).chat(
+                    messages, model=args.model, mock=args.mock
+                )
+            else:
+                if args.mock:
+                    res = OpenRouterClient(cache_path=get_catalog_cache_path(data_dir)).chat(
+                        messages, model=args.model, mock=True
+                    )
+                else:
+                    or_key: str | None = None
+                    or_missing: AuthMissingError | None = None
+                    try:
+                        or_key = load_api_key(DEFAULT_KEY_PATH, FALLBACK_KEY_PATH)
+                    except AuthMissingError as exc:
+                        or_missing = exc
+
+                    if or_key is not None:
+                        try:
+                            res = OpenRouterClient(
+                                api_key=or_key, cache_path=get_catalog_cache_path(data_dir)
+                            ).chat(messages, model=args.model)
+                        except (RateLimitedError, ModelUnavailableError) as or_err:
+                            try:
+                                gem_key = load_gemini_api_key(DEFAULT_GEMINI_KEY_PATH)
+                            except AuthMissingError:
+                                or_err.details["fallback_attempted"] = False
+                                or_err.details["hint"] = (
+                                    "Configure a free Google AI Studio key via 'gctl auth set --provider gemini' "
+                                    "or wait for OpenRouter's daily reset."
+                                )
+                                raise or_err
+                            try:
+                                res = GeminiClient(api_key=gem_key).chat(messages, model=None)
+                                fallback_used = True
+                                warnings.append(f"OpenRouter fallback to Google AI Studio: {or_err.message}")
+                            except (RateLimitedError, ModelUnavailableError) as gem_err:
+                                gem_err.details["fallback_attempted"] = True
+                                raise gem_err
+                    else:
+                        try:
+                            gem_key = load_gemini_api_key(DEFAULT_GEMINI_KEY_PATH)
+                        except AuthMissingError:
+                            assert or_missing is not None
+                            raise or_missing
+                        res = GeminiClient(api_key=gem_key).chat(messages, model=None)
+                        fallback_used = True
+                        warnings.append("OpenRouter key missing; used Google AI Studio free tier.")
+
             store.add_message(args.session, "user", args.question)
             store.add_message(
                 args.session,
@@ -181,6 +272,8 @@ def main(argv: list[str] | None = None) -> int:
                 {
                     "ok": True,
                     "session": args.session,
+                    "provider": res.get("provider", "openrouter"),
+                    "fallback_used": fallback_used,
                     "model": res["model"],
                     "answer": res["content"],
                     "sources": sources,
