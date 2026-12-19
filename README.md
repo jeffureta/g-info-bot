@@ -12,10 +12,14 @@ Strictly **$0 cost-free** general-information OpenMausBot backed by Google's `:f
   - OpenRouter: `OPENROUTER_API_KEY` env var -> `$HOME/.config/gctl/openrouter.key` -> read-only fallback `$HOME/.config/metactl/openrouter.key`.
   - Google AI Studio (fallback): `GEMINI_API_KEY` env var -> `$HOME/.config/gctl/gemini.key` (`gctl auth set --provider gemini`).
 
-## Quickstart
+## Installation
 ```bash
 python3 -m venv .venv
 .venv/bin/pip install --no-build-isolation --no-deps -e .
+```
+
+## Usage
+```bash
 .venv/bin/gctl auth set       # stores key at $HOME/.config/gctl/openrouter.key (chmod 600)
 .venv/bin/gctl doctor --json
 .venv/bin/gctl models --json
@@ -36,3 +40,13 @@ python3 -m venv .venv
 python3 -m unittest discover -s tests -v
 .venv/bin/gctl ask "What is the capital of Japan?" --mock --json
 ```
+
+## Contributing
+- Contributions are welcome—see [CONTRIBUTING.md](CONTRIBUTING.md) for setup and guidelines.
+
+<!-- kat:coffee:start -->
+### ☕ Buy Me a Coffee
+
+- [Stripe](https://buy.stripe.com/fZu5kD4IrgmI6ss2Jt0Ba00)
+- [PayPal](https://paypal.me/jeffureta)
+<!-- kat:coffee:end -->
