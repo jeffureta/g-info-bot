@@ -82,7 +82,7 @@ class TestCLI(unittest.TestCase):
             )
             self.assertEqual(code, 0)
             self.assertEqual(ans["provider"], "gemini")
-            self.assertEqual(ans["model"], "gemini-2.5-flash")
+            self.assertEqual(ans["model"], "gemini-3.5-flash-lite")
 
             code, err = self._run_cli(
                 ["ask", "Hi", "--provider", "gemini", "--model", "gemini-2.5-pro", "--mock", "--data-dir", tmp, "--json"]

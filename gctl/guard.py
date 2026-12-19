@@ -10,7 +10,7 @@ from gctl import CostPolicyBlockedError
 _PARAM_RE = re.compile(r"(\d+(?:\.\d+)?)b\b", re.IGNORECASE)
 _PRICING_FIELDS = ("prompt", "completion", "request", "image")
 _ALLOWED_PREFIXES = ("google/",)
-GEMINI_FREE_MODELS = ("gemini-2.5-flash", "gemini-2.5-flash-lite", "gemma-3-27b-it")
+GEMINI_FREE_MODELS = ("gemini-3.5-flash-lite", "gemma-4-31b-it", "gemma-4-26b-a4b-it")
 
 
 class ZeroCostGuard:

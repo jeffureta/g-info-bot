@@ -8,5 +8,10 @@ build/
 data/*.db*
 data/catalog_cache.json
 .env
+.env.*
+!.env.example
 *.key
+*.pem
+*.secret
+*.token
 .DS_Store

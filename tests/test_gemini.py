@@ -18,7 +18,7 @@ class TestGeminiClient(unittest.TestCase):
         res = client.chat([{"role": "user", "content": "Hello"}], mock=True)
         self.assertTrue(res["mock"])
         self.assertEqual(res["provider"], "gemini")
-        self.assertEqual(res["model"], "gemini-2.5-flash")
+        self.assertEqual(res["model"], "gemini-3.5-flash-lite")
         self.assertIn("Hello", res["content"])
 
     def test_blocked_model_rejected_before_network(self) -> None:
@@ -60,7 +60,7 @@ class TestGeminiClient(unittest.TestCase):
         ):
             res = client.chat([{"role": "user", "content": "Hi"}], max_retries=1)
         self.assertEqual(res["provider"], "gemini")
-        self.assertEqual(res["model"], "gemma-3-27b-it")
+        self.assertEqual(res["model"], "gemma-4-26b-a4b-it")
         self.assertEqual(res["content"], "Gemma 3 answer")
         self.assertEqual(sleeps, [1.0])
 
@@ -82,12 +82,12 @@ class TestGeminiClient(unittest.TestCase):
         err_429 = urllib.error.HTTPError("https://generativelanguage.googleapis.com", 429, "Too Many Requests", {}, None)
         with mock.patch.object(client, "_post_generate_content", side_effect=err_429):
             with self.assertRaises(RateLimitedError):
-                client.chat([{"role": "user", "content": "Hi"}], model="gemini-2.5-flash", max_retries=0)
+                client.chat([{"role": "user", "content": "Hi"}], model="gemini-3.5-flash-lite", max_retries=0)
 
         err_503 = urllib.error.HTTPError("https://generativelanguage.googleapis.com", 503, "Unavailable", {}, None)
         with mock.patch.object(client, "_post_generate_content", side_effect=err_503):
             with self.assertRaises(ModelUnavailableError):
-                client.chat([{"role": "user", "content": "Hi"}], model="gemini-2.5-flash", max_retries=0)
+                client.chat([{"role": "user", "content": "Hi"}], model="gemini-3.5-flash-lite", max_retries=0)
 
 
 if __name__ == "__main__":
