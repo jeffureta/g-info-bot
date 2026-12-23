@@ -2,6 +2,9 @@
 
 Strictly **$0 cost-free** general-information OpenMausBot backed by Google's `:free` models on **OpenRouter** (`google/*:free`, e.g. `google/gemma-4-31b-it:free` and `google/gemma-4-26b-a4b-it:free`) and a stdlib-only Python CLI (`gctl`), engineered for Apple Silicon Macs (M1 8GB RAM).
 
+
+> **Privacy note (Free API):** This bot uses Google's **free Gemini API tier**. Inputs sent through the free tier may be reviewed or used by Google to test and improve its products and models. **Do not share sensitive, personal, or confidential information** when using this bot.
+
 ## Strictly $0 Google `:free` Architecture
 - **`ZeroCostGuard`:** Hard-blocks any OpenRouter model that does not match `google/*:free` or reports non-zero pricing, and restricts Google AI Studio fallback to the strict `$0` allowlist (`gemini-3.5-flash-lite`, `gemma-4-31b-it`, `gemma-4-26b-a4b-it`) (exit code `2`, `COST_POLICY_BLOCKED`).
 - **Dynamic Catalog Discovery:** Fetches active `google/*:free` models from OpenRouter's public catalog (`15m` local TTL cache) and ranks them deterministically (`google/gemini-*` > `google/gemma-*` > other `google/*:free`, then by parameter size, context window, and instruction-tuned preference).
